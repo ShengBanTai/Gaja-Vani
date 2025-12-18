@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Gaja-Vani | Elephant Proximity Alert</title>
+    
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    
+    <style>
+        :root {
+            --safe-green: #2E7D32;
+            --danger-red: #D32F2F;
+            --bg-light: #f8f9fa;
+        }
+
+        body, html { 
+            margin: 0; padding: 0; height: 100%; width: 100%; 
+            overflow: hidden; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
+        }
+
+        #map { height: 100vh; width: 100vw; z-index: 1; }
+
+        /* Floating Status Dashboard */
+        .dashboard {
+            position: absolute; top: 15px; left: 50%; transform: translateX(-50%);
+            width: 90%; max-width: 400px; z-index: 1000;
+            background: white; border-radius: 12px; padding: 15px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.15);
+            border-bottom: 5px solid var(--safe-green);
+            transition: all 0.3s ease;
+        }
+        .dashboard.danger { border-bottom-color: var(--danger-red); background: #FFF5F5; }
+        .status-header { display: flex; justify-content: space-between; align-items: center; }
+        .status-text { font-size: 1.2rem; font-weight: 800; color: var(--safe-green); }
+        .dashboard.danger .status-text { color: var(--danger-red); }
+
+        /* Action Buttons (Right Side) */
+        .action-btn {
+            position: absolute; right: 20px; z-index: 1000;
+            width: 55px; height: 55px; border-radius: 50%;
+            border: none; box-shadow: 0 4px 10px rgba(0,0,0,0.3);
+            cursor: pointer; display: flex; align-items: center; justify-content: center;
+            font-size: 24px; transition: transform 0.2s;
+        }
+        .action-btn:active { transform: scale(0.9); }
+
+        /* 1. Report Button (Green) */
+        .btn-report { bottom: 160px; background: var(--safe-green); color: white; }
+        /* 2. Google Maps Button (Blue) */
+        .btn-gmaps { bottom: 95px; background: #4285F4; color: white; }
+        /* 3. Recenter Button (White) */
+        .btn-recenter { bottom: 30px; background: white; color: #007bff; }
+
+        /* Report Form Modal */
+        .modal-overlay {
+            display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.5); z-index: 2000;
+        }
+        .report-modal {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            background: white; padding: 25px; border-radius: 15px; width: 85%; max-width: 450px;
+            max-height: 90vh; overflow-y: auto; box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+        }
+        
+        /* Form Elements */
+        label { display: block; margin-top: 15px; font-weight: bold; color: #333; }
+        .sub-label { font-size: 0.85rem; color: #666; margin-bottom: 5px; display: block; }
+        input, select { 
+            width: 100%; padding: 12px; margin-top: 5px; 
+            border: 1px solid #ccc; border-radius: 8px; box-sizing: border-box; font-size: 1rem;
+        }
+        .btn-submit {
+            background: var(--safe-green); color: white; border: none; padding: 15px;
+            border-radius: 8px; width: 100%; font-weight: bold; font-size: 1.1rem;
+            margin-top: 20px; cursor: pointer;
+        }
+        .btn-submit:disabled { background: #ccc; cursor: not-allowed; }
+        .btn-cancel {
+            background: transparent; color: #666; border: none; width: 100%;
+            padding: 10px; margin-top: 10px; cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="dashboard" class="dashboard">
+        <div class="status-header">
+            <span id="status-text" class="status-text">SAFE</span>
+            <span id="proximity-dist" style="font-weight: 600;">Locating...</span>
+        </div>
+        <div style="font-size: 0.9rem; color: #555; margin-top: 5px;">
+            Accuracy: <span id="gps-accuracy">Waiting...</span>
+        </div>
+        <div id="action-info" style="font-size: 0.85rem; color: #777; margin-top: 5px;">
+            System active. Monitoring local forests.
+        </div>
+    </div>
+
+    <button class="action-btn btn-report" onclick="openReportModal()" title="Report Issue">📝</button>
+    <button class="action-btn btn-gmaps" onclick="openInGoogleMaps()" title="Open in Google Maps">🗺️</button>
+    <button class="action-btn btn-recenter" onclick="snapToUser()" title="Recenter Map">📍</button>
+
+    <div id="modal-overlay" class="modal-overlay">
+        <div class="report-modal" id="report-modal-content">
+            <h2 style="color:var(--safe-green); margin:0;">Submit Report | ವರದಿ ಸಲ್ಲಿಸಿ</h2>
+            
+            <form id="gajavani-form">
+                <label>1. Registered Email | ಇಮೇಲ್</label>
+                <span class="sub-label">Email used for registration | ನೋಂದಾಯಿತ ಇಮೇಲ್</span>
+                <input type="email" id="rep-email" required placeholder="name@example.com">
+                
+                <label>2. Phone Number | ದೂರವಾಣಿ ಸಂಖ್ಯೆ</label>
+                <span class="sub-label">Your contact number | ನಿಮ್ಮ ಸಂಪರ್ಕ ಸಂಖ್ಯೆ</span>
+                <input type="tel" id="rep-phone" required placeholder="+91 99999 99999">
+                
+                <label>3. Issue Type | ಸಮಸ್ಯೆಯ ವಿಧ</label>
+                <select id="rep-type" required>
+                    <option value="" disabled selected>Select Issue | ಆಯ್ಕೆಮಾಡಿ</option>
+                    <option value="elephant">🐘 Elephant at Location | ಸ್ಥಳದಲ್ಲಿ ಆನೆ</option>
+                    <option value="sensor">📡 Sensor Damage | ಸಂವೇದಕ ಹಾನಿ</option>
+                    <option value="fence">🚧 Fence Damage | ಬೇಲಿ ಹಾನಿ</option>
+                </select>
+
+                <label>4. Photo/Video | ಫೋಟೋ/ವೀಡಿಯೋ</label>
+                <input type="file" id="rep-media" accept="image/*,video/*">
+                <div id="media-preview" style="text-align: center; margin-top: 10px;"></div>
+
+                <button type="submit" id="submit-btn" class="btn-submit">SUBMIT REPORT | ವರದಿ ಸಲ್ಲಿಸಿ</button>
+                <button type="button" class="btn-cancel" onclick="closeReportModal()">Cancel | ರದ್ದುಮಾಡಿ</button>
+            </form>
+        </div>
+    </div>
+
+    <div id="map"></div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="map-logic.js"></script>
+</body>
+</html>
